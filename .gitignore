@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environment
+venv/
+.env/
+
+# Build / package
+build/
+dist/
+*.exe
+
+# Logs
+*.log
+
+# Config (含路徑、帳密)
+config.ini
+*.ini
+
+# OS
+.DS_Store
+Thumbs.db
