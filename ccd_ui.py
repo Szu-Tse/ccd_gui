@@ -6,10 +6,11 @@ import numpy as np
 import threading
 import time
 import configparser
+from PIL import Image, ImageTk
 
 # 產生黑底 frame
 def get_black_frame():
-    return np.zeros((480, 640, 3), dtype=np.uint8)
+    return np.zeros((480, 640, 3), dtype=np.uint8)  # BGR 黑畫面
 
 # =========================================================
 # Setting Camera Thread
@@ -71,6 +72,11 @@ class SettingUI:
 
         # ================= Image data =================
         self.base_image = None
+        self.orig_image = None  # 原始圖片
+        self.display_image = None  # 顯示用圖片
+        self.scale = 1.0
+        self.offset_x = 0
+        self.offset_y = 0
 
         # ================= Camera display =================
         self.frame_center = tk.Frame(self.top, width=640, height=480, bg="black")
@@ -143,25 +149,47 @@ class SettingUI:
         if img is None:
             return
 
-        self.base_image = cv2.resize(img, (640, 480))
+        self.orig_image = img
+        self.prepare_display_image()
         self.refresh_pic()
-        self.top.update_idletasks()  # 確保畫面刷新
+
+    def prepare_display_image(self):
+        h, w = self.orig_image.shape[:2]
+
+        scale_w = 640 / w
+        scale_h = 480 / h
+        self.scale = min(scale_w, scale_h)
+
+        new_w = int(w * self.scale)
+        new_h = int(h * self.scale)
+
+        resized = cv2.resize(self.orig_image, (new_w, new_h))
+
+        self.offset_x = (640 - new_w) // 2
+        self.offset_y = (480 - new_h) // 2
+
+        canvas = get_black_frame()
+        canvas[self.offset_y:self.offset_y + new_h,
+        self.offset_x:self.offset_x + new_w] = resized
+
+        self.display_image = canvas
 
     def refresh_pic(self):
-        if self.base_image is None:
+        if self.display_image is None:
             frame = get_black_frame()
         else:
-            frame = self.base_image.copy()
+            frame = self.display_image.copy()
 
-        x, y, w, h = self.get_current_roi()
+        dx, dy, dw, dh = self.get_current_roi()
 
-        # 邊界保護
-        x = max(0, min(x, 639))
-        y = max(0, min(y, 479))
-        w = min(w, 640 - x)
-        h = min(h, 480 - y)
+        cv2.rectangle(
+            frame,
+            (dx, dy),
+            (dx + dw, dy + dh),
+            (0, 0, 255),
+            2
+        )
 
-        cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 0, 255), 2)
         self.update_image(frame)
 
     def get_current_roi(self):
@@ -173,9 +201,10 @@ class SettingUI:
         )
 
     def update_image(self, frame):
+        # frame 一定是 BGR
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        img = cv2.resize(rgb, (640, 480))
-        self.imgtk = tk.PhotoImage(data=cv2.imencode(".png", img)[1].tobytes())
+        pil_img = Image.fromarray(rgb)
+        self.imgtk = ImageTk.PhotoImage(pil_img)
         self.image_label.config(image=self.imgtk)
 
     # ======================================================
@@ -183,16 +212,20 @@ class SettingUI:
     # ======================================================
     def save_roi(self):
         if self.roi_total == 0:
-            try:
-                self.roi_total = int(self.txt_roi_total.get())
-            except ValueError:
-                return
+            self.roi_total = int(self.txt_roi_total.get())
 
-        roi = self.get_current_roi()
-        self.roi_list.append(roi)
+        dx, dy, dw, dh = self.get_current_roi()
+
+        # 還原成原圖座標
+        ix = int((dx - self.offset_x) / self.scale)
+        iy = int((dy - self.offset_y) / self.scale)
+        iw = int(dw / self.scale)
+        ih = int(dh / self.scale)
+
+        self.roi_list.append((ix, iy, iw, ih))
         self.current_roi_index += 1
 
-        print(f"Saved ROI {self.current_roi_index}: {roi}")
+        print(f"Saved ROI (image): {(ix, iy, iw, ih)}")
 
         if self.current_roi_index >= self.roi_total:
             print("All ROI set.")
