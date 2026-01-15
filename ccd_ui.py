@@ -16,12 +16,15 @@ def get_black_frame():
 # Setting Camera Thread
 # =========================================================
 class SettingCameraThread(threading.Thread):
-    def __init__(self, update_callback, roi_getter):
-        super().__init__()
-        self.update_callback = update_callback
+    def __init__(self, frame_setter, roi_getter):
+        # super().__init__()
+        # self.update_callback = update_callback
+        # self.roi_getter = roi_getter
+        # self.running = True
+        super().__init__(daemon=True)
+        self.frame_setter = frame_setter
         self.roi_getter = roi_getter
         self.running = True
-
         # 嘗試開相機，失敗就不影像更新
         try:
             self.cap = cv2.VideoCapture(0)
@@ -45,7 +48,8 @@ class SettingCameraThread(threading.Thread):
                 x, y, w, h = roi
                 cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 0, 255), 2)
 
-            self.update_callback(frame)
+            # self.update_callback(frame)
+            self.frame_setter(frame)
             time.sleep(0.03)
 
     def stop(self):
@@ -61,7 +65,7 @@ class SettingUI:
         self.mode = mode
 
         self.top = Toplevel(master)
-        self.top.title("Video Settings")
+        self.top.title("ROI Settings")
         self.top.geometry("800x600")
         self.top.resizable(False, False)
 
@@ -84,6 +88,9 @@ class SettingUI:
 
         self.image_label = tk.Label(self.frame_center)
         self.image_label.pack()
+
+        self.latest_frame = None
+        self.update_ui_loop()
 
         # ================= Image mode button =================
         if self.mode == "image":
@@ -129,6 +136,11 @@ class SettingUI:
             self.show_black_image()
 
         self.top.protocol("WM_DELETE_WINDOW", self.close)
+
+    def update_ui_loop(self):
+        if self.latest_frame is not None:
+            self.update_image(self.latest_frame)
+        self.top.after(30, self.update_ui_loop)
 
     # ======================================================
     # Image / ROI functions
