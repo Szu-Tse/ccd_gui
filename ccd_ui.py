@@ -62,13 +62,18 @@ class SettingUI:
 
         self.top = Toplevel(master)
         self.top.title("ROI Settings")
-        self.top.geometry("800x600")
+        self.top.geometry("860x580")
         self.top.resizable(False, False)
 
-        # ================= ROI =================
+        # ================= ROI Group / ROI =================
+        self.roi_group_total = 0
+        self.current_group_index = 0
+
         self.roi_total = 0
         self.current_roi_index = 0
-        self.roi_list = []
+
+        self.roi_groups = []   # [[(x,y,w,h), ...], [...]]
+        self.current_group_rois = []
 
         # ================= Camera / Image info =================
         self.cam_w = None
@@ -90,31 +95,36 @@ class SettingUI:
         self.image_label.pack()
 
         # ================= ROI Controls =================
-        tk.Label(self.top, text="ROI Count").place(x=660, y=20)
+        tk.Label(self.top, text="ROI Group Count").place(x=660, y=10)
+        self.txt_group_total = tk.Entry(self.top, width=5)
+        self.txt_group_total.place(x=780, y=10)
+
+        tk.Label(self.top, text="ROI Count").place(x=660, y=40)
         self.txt_roi_total = tk.Entry(self.top, width=5)
-        self.txt_roi_total.place(x=730, y=20)
+        self.txt_roi_total.place(x=780, y=40)
 
         self.slider_x = tk.Scale(self.top, from_=0, to=639, orient="horizontal", label="X")
-        self.slider_x.place(x=660, y=60)
+        self.slider_x.place(x=660, y=80)
 
         self.slider_y = tk.Scale(self.top, from_=0, to=479, orient="horizontal", label="Y")
-        self.slider_y.place(x=660, y=160)
+        self.slider_y.place(x=660, y=170)
 
         self.slider_w = tk.Scale(self.top, from_=1, to=640, orient="horizontal", label="W")
         self.slider_w.place(x=660, y=260)
 
         self.slider_h = tk.Scale(self.top, from_=1, to=480, orient="horizontal", label="H")
-        self.slider_h.place(x=660, y=360)
+        self.slider_h.place(x=660, y=350)
 
         for s in (self.slider_x, self.slider_y, self.slider_w, self.slider_h):
             s.config(command=lambda e: self.refresh_display())
 
         # ================= Buttons =================
         tk.Button(self.top, text="Next ROI", width=10, command=self.save_roi).place(x=660, y=460)
-        tk.Button(self.top, text="Setup", width=10, command=self.finish).place(x=730, y=460)
+        tk.Button(self.top, text="Finish Group", width=12, command=self.finish_group).place(x=750, y=460)
+        tk.Button(self.top, text="Setup", width=10, command=self.finish).place(x=750, y=500)
 
         if self.mode == "image":
-            tk.Button(self.top, text="Load Image", width=12, command=self.load_image).place(x=660, y=520)
+            tk.Button(self.top, text="Load Image", width=12, command=self.load_image).place(x=660, y=540)
 
         # ================= Camera =================
         if self.mode == "video":
@@ -139,13 +149,9 @@ class SettingUI:
         self.prepare_display_param()
 
     def prepare_display_param(self):
-        scale_w = 640 / self.cam_w
-        scale_h = 480 / self.cam_h
-        self.scale = min(scale_w, scale_h)
-
+        self.scale = min(640 / self.cam_w, 480 / self.cam_h)
         self.disp_w = int(self.cam_w * self.scale)
         self.disp_h = int(self.cam_h * self.scale)
-
         self.offset_x = (640 - self.disp_w) // 2
         self.offset_y = (480 - self.disp_h) // 2
 
@@ -158,13 +164,11 @@ class SettingUI:
 
         if self.latest_frame is not None and self.cam_w:
             resized = cv2.resize(self.latest_frame, (self.disp_w, self.disp_h))
-            canvas[
-                self.offset_y:self.offset_y + self.disp_h,
-                self.offset_x:self.offset_x + self.disp_w
-            ] = resized
+            canvas[self.offset_y:self.offset_y + self.disp_h,
+                   self.offset_x:self.offset_x + self.disp_w] = resized
 
         x, y, w, h = self.get_current_roi()
-        cv2.rectangle(canvas, (x, y), (x + w, y + h), (0, 0, 255), 2)
+        cv2.rectangle(canvas, (x, y), (x + w, y + h), (0, 0, 255), 1)
 
         rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
         self.imgtk = ImageTk.PhotoImage(Image.fromarray(rgb))
@@ -184,19 +188,16 @@ class SettingUI:
         path = filedialog.askopenfilename(filetypes=[("Image", "*.jpg *.png *.bmp")])
         if not path:
             return
-
         img = cv2.imread(path)
         if img is None:
             return
-
-        self.orig_image = img
         h, w = img.shape[:2]
-        self.set_camera_size(w, h)
         self.latest_frame = img
+        self.set_camera_size(w, h)
         self.refresh_display()
 
     # ======================================================
-    # ROI
+    # ROI Logic
     # ======================================================
     def get_current_roi(self):
         return (
@@ -207,40 +208,48 @@ class SettingUI:
         )
 
     def save_roi(self):
-        if self.roi_total == 0:
+        if self.roi_group_total == 0:
+            self.roi_group_total = int(self.txt_group_total.get())
             self.roi_total = int(self.txt_roi_total.get())
 
         dx, dy, dw, dh = self.get_current_roi()
-
         ix = int((dx - self.offset_x) / self.scale)
         iy = int((dy - self.offset_y) / self.scale)
         iw = int(dw / self.scale)
         ih = int(dh / self.scale)
 
-        self.roi_list.append((ix, iy, iw, ih))
+        self.current_group_rois.append((ix, iy, iw, ih))
         self.current_roi_index += 1
 
-        print(f"Saved ROI: {(ix, iy, iw, ih)}")
+        print(f"[Group {self.current_group_index+1}] ROI {self.current_roi_index}: {(ix, iy, iw, ih)}")
 
-        if self.current_roi_index >= self.roi_total:
-            print("All ROI set")
+    def finish_group(self):
+        if len(self.current_group_rois) != self.roi_total:
+            print("ROI count not match")
+            return
+
+        self.roi_groups.append(self.current_group_rois)
+        self.current_group_rois = []
+        self.current_roi_index = 0
+        self.current_group_index += 1
+
+        print(f"Finish ROI Group {self.current_group_index}")
 
     def finish(self):
         config = configparser.ConfigParser()
-        config["ROI"] = {}
 
-        for i, (x, y, w, h) in enumerate(self.roi_list):
-            config["ROI"][f"roi{i}"] = f"{x},{y},{w},{h}"
+        for gi, group in enumerate(self.roi_groups):
+            section = f"Group_{gi+1}"
+            config[section] = {}
+            for ri, (x, y, w, h) in enumerate(group):
+                config[section][f"roi{ri}"] = f"{x},{y},{w},{h}"
 
-        with open("config.ini", "w") as f:
+        with open("roi_config.ini", "w") as f:
             config.write(f)
 
-        print("Saved to config.ini")
+        print("Saved roi_config.ini")
         self.close()
 
-    # ======================================================
-    # Close
-    # ======================================================
     def close(self):
         if self.cam_thread:
             self.cam_thread.stop()
